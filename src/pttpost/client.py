@@ -1,6 +1,7 @@
 """Talk to PTT over its official WebSocket gateway (the one term.ptt.cc uses)."""
 
 import asyncio
+import re
 import time
 import unicodedata
 
@@ -38,6 +39,18 @@ def to_big5(text: str) -> tuple[bytes, list[str]]:
             out += b"?"
             lost.append(f"{ch}→?")
     return bytes(out), lost
+
+
+_AID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
+
+
+def aid_from_url(url: str) -> str:
+    """M.1797389168.A.1E7 -> the 8-character article ID PTT uses for `#` jumps."""
+    m = re.search(r"M\.(\d+)\.A\.([0-9A-F]{3})", url)
+    if not m:
+        raise PttError(f"網址裡找不到文章代碼：{url}")
+    n = (int(m.group(1)) << 12) | int(m.group(2), 16)
+    return "".join(_AID_CHARS[(n >> (6 * i)) & 63] for i in range(7, -1, -1))
 
 
 def wrap_big5(body: bytes, width: int) -> list[bytes]:
@@ -232,6 +245,25 @@ class Ptt:
                 return "已送出"
             await asyncio.sleep(0.5)
         return "已送出（未確認回到文章列表）"
+
+    async def delete(self, url_or_aid: str, expect: str) -> str:
+        """Delete one of your own posts. `expect` must appear on the selected line."""
+        aid = url_or_aid if url_or_aid.startswith("#") else "#" + aid_from_url(url_or_aid)
+        await self.send(b"#")
+        await self.wait_for("AID", "文章代碼", limit=10)
+        await self.send(aid[1:].encode("ascii") + b"\r")
+        await self.settle(0.8)
+        cursor = [l for l in self.screen.lines() if l.lstrip().startswith(("●", ">"))]
+        if not cursor or expect not in cursor[0]:
+            raise PttError(f"游標所在的文章不是要刪的那篇，停手不刪。\n{self.screen.text()}")
+        await self.send(b"d")
+        await self.wait_for("刪除", limit=10)
+        await self.send(b"y\r")
+        await self.settle(1.0)
+        if "請按任意鍵繼續" in self.screen.text():
+            await self.send(b"\r")
+            await self.settle(0.6)
+        return f"已刪除 {aid}"
 
     async def logout(self) -> None:
         for _ in range(8):

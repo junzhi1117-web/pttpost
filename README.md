@@ -32,6 +32,7 @@ pttpost probe                         # 測試連線，印出 PTT 登入畫面
 
 pttpost login                         # 登入一次，密碼存進系統鑰匙圈（macOS Keychain 等），之後不用再輸入
 pttpost logout                        # 清除儲存的帳號密碼
+pttpost delete --board iOS --url <文章網址> --expect "標題片段"   # 刪自己的文；游標那行不含 expect 就不刪
 
 # 沒有 login 過，帳號、密碼會在執行時詢問（密碼不會顯示）；也可以設 PTT_ID、PTT_PASSWORD
 pttpost post --board iOS --category 6 \

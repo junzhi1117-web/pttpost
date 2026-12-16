@@ -98,6 +98,20 @@ async def _post(args) -> None:
         await ptt.close()
 
 
+async def _delete(args) -> None:
+    _resolve_user(args)
+    password = _password(args)
+    ptt = Ptt(log=print if args.verbose else None)
+    await ptt.connect()
+    try:
+        await ptt.login(args.user, password, kick_others=args.kick_others)
+        await ptt.enter_board(args.board)
+        print(await ptt.delete(args.url, args.expect))
+        await ptt.logout()
+    finally:
+        await ptt.close()
+
+
 def _print_items(items: list[dict], as_json: bool) -> None:
     if as_json:
         print(json.dumps(items, ensure_ascii=False, indent=1))
@@ -154,6 +168,14 @@ def main() -> None:
     pr = sub.add_parser("probe", help="連上 PTT 印出登入畫面（不需帳號，測試連線用）")
     pr.add_argument("-v", "--verbose", action="store_true")
 
+    de = sub.add_parser("delete", help="刪除自己的一篇文章")
+    de.add_argument("--user", default=os.environ.get("PTT_ID"))
+    de.add_argument("--board", required=True)
+    de.add_argument("--url", required=True, help="文章網址或 #AID")
+    de.add_argument("--expect", required=True, help="選到的那行必須含有這段字（通常填標題片段），否則不刪")
+    de.add_argument("--kick-others", action="store_true")
+    de.add_argument("-v", "--verbose", action="store_true")
+
     po = sub.add_parser("post", help="發一篇文章")
     po.add_argument("--user", default=os.environ.get("PTT_ID"),
                     help="PTT 帳號（或設 PTT_ID；都沒給就執行時詢問）；密碼從 PTT_PASSWORD 讀或執行時輸入")
@@ -173,7 +195,7 @@ def main() -> None:
         if args.cmd == "logout":
             _logout(args)
             return
-        flows = {"probe": _probe, "login": _login, "post": _post}
+        flows = {"probe": _probe, "login": _login, "post": _post, "delete": _delete}
         asyncio.run(flows[args.cmd](args))
     except PttError as e:
         print(f"錯誤：{e}", file=sys.stderr)
