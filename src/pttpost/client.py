@@ -1,0 +1,217 @@
+"""Talk to PTT over its official WebSocket gateway (the one term.ptt.cc uses)."""
+
+import asyncio
+import time
+import unicodedata
+
+import websockets
+
+from .screen import Screen
+
+URL = "wss://ws.ptt.cc/bbs"
+ORIGIN = "https://term.ptt.cc"
+
+CTRL_P = "\x10"
+CTRL_X = "\x18"
+CTRL_Y = "\x19"
+
+
+class PttError(Exception):
+    pass
+
+
+def to_big5(text: str) -> tuple[bytes, list[str]]:
+    """Encode for PTT. Characters Big5 lacks fall back to their unaccented form, else '?'."""
+    out, lost = bytearray(), []
+    for ch in text:
+        try:
+            out += ch.encode("cp950")
+            continue
+        except UnicodeEncodeError:
+            pass
+        plain = "".join(c for c in unicodedata.normalize("NFKD", ch) if not unicodedata.combining(c))
+        try:
+            out += plain.encode("cp950")
+            lost.append(f"{ch}→{plain}")
+        except UnicodeEncodeError:
+            out += b"?"
+            lost.append(f"{ch}→?")
+    return bytes(out), lost
+
+
+def _strip_telnet(data: bytes) -> bytes:
+    """Drop telnet IAC negotiation; the gateway forwards it untouched."""
+    out, i = bytearray(), 0
+    while i < len(data):
+        if data[i] != 0xFF:
+            out.append(data[i]); i += 1
+        elif i + 1 < len(data) and data[i + 1] == 0xFF:
+            out.append(0xFF); i += 2
+        elif i + 1 < len(data) and data[i + 1] == 0xFA:  # SB ... IAC SE
+            end = data.find(b"\xff\xf0", i + 2)
+            i = len(data) if end < 0 else end + 2
+        elif i + 1 < len(data) and 0xFB <= data[i + 1] <= 0xFE:
+            i += 3
+        else:
+            i += 2
+    return bytes(out)
+
+
+class Ptt:
+    def __init__(self, log=None) -> None:
+        self.screen = Screen()
+        self.ws = None
+        self.log = log or (lambda *_: None)
+        self._reader = None
+        self._changed = asyncio.Event()
+
+    async def connect(self) -> None:
+        self.ws = await websockets.connect(URL, origin=ORIGIN, max_size=None, open_timeout=20)
+        self._reader = asyncio.create_task(self._read())
+
+    async def _read(self) -> None:
+        async for msg in self.ws:
+            if isinstance(msg, str):
+                msg = msg.encode("latin-1")
+            self.screen.feed(_strip_telnet(msg))
+            self._changed.set()
+
+    async def close(self) -> None:
+        if self.ws:
+            await self.ws.close()
+        if self._reader:
+            self._reader.cancel()
+
+    async def send(self, data: str | bytes) -> None:
+        if isinstance(data, str):
+            data = data.encode("cp950")
+        await self.ws.send(data)
+
+    async def settle(self, quiet: float = 0.4, limit: float = 8.0) -> str:
+        """Wait until the screen stops changing for `quiet` seconds."""
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            self._changed.clear()
+            try:
+                await asyncio.wait_for(self._changed.wait(), quiet)
+            except asyncio.TimeoutError:
+                break
+        return self.screen.text()
+
+    async def wait_for(self, *needles: str, limit: float = 15.0) -> str:
+        """Wait until one of `needles` is on screen; return the one found."""
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            text = self.screen.text()
+            for n in needles:
+                if n in text:
+                    await self.settle(0.3, 3)
+                    return n
+            self._changed.clear()
+            try:
+                await asyncio.wait_for(self._changed.wait(), 0.5)
+            except asyncio.TimeoutError:
+                pass
+        raise PttError(f"等不到畫面：{needles}\n--- 目前畫面 ---\n{self.screen.text()}")
+
+    # ---- flows -------------------------------------------------------------
+
+    async def login(self, user: str, password: str | None, kick_others: bool = False) -> None:
+        await self.wait_for("請輸入代號", limit=30)
+        await self.send(user.encode("ascii") + b"\r")
+        for _ in range(15):
+            hit = await self.wait_for(
+                "請輸入您的密碼", "密碼不對", "主功能表", "請按任意鍵繼續", "重複登入",
+                "錯誤嘗試", "尚未完成", "系統過載", "請勿頻繁登入", limit=30,
+            )
+            self.log("登入畫面：", hit)
+            if hit == "請輸入您的密碼":
+                if password is None:
+                    raise PttError("這個帳號需要密碼")
+                await self.send(password.encode("ascii") + b"\r")
+            elif hit in ("密碼不對", "系統過載", "請勿頻繁登入"):
+                raise PttError(f"登入失敗：{hit}")
+            elif hit == "重複登入":
+                await self.send(b"y\r" if kick_others else b"n\r")
+            elif hit == "錯誤嘗試":
+                await self.send(b"n\r")
+            elif hit == "尚未完成":
+                await self.send(b"q\r")
+            elif hit == "請按任意鍵繼續":
+                await self.send(b"\r")
+            elif hit == "主功能表":
+                return
+            await asyncio.sleep(0.3)
+        raise PttError("登入流程沒有走到主功能表")
+
+    async def enter_board(self, board: str) -> None:
+        await self.send(b"s")
+        await self.wait_for("看板名稱")
+        await self.send(board.encode("ascii") + b"\r")
+        for _ in range(5):
+            hit = await self.wait_for(f"《{board}》", "請按任意鍵繼續", "找不到", limit=15)
+            if hit == "找不到":
+                raise PttError(f"找不到看板 {board}")
+            if hit == "請按任意鍵繼續":
+                await self.send(b"\r")
+                await asyncio.sleep(0.5)
+                continue
+            if "文章列表" in self.screen.text() or "編號" in self.screen.text():
+                return
+            await asyncio.sleep(0.5)
+        raise PttError(f"進不了 {board} 板的文章列表")
+
+    async def post(self, category: str, title: str, body: str, dry_run: bool, clear_lines: int = 80) -> str:
+        await self.send(CTRL_P)
+        hit = await self.wait_for("種類", "標題", "無法發文", "沒有發文權限", "未通過", limit=15)
+        if hit not in ("種類", "標題"):
+            raise PttError(f"這個帳號在本板不能發文：{hit}\n{self.screen.text()}")
+        if hit == "種類":
+            await self.send(f"{category}\r")
+            await self.wait_for("標題")
+        title_bytes, lost = to_big5(title)
+        await self.send(title_bytes + b"\r")
+        await self.wait_for("編輯文章", limit=15)
+        # Remove the board's preloaded template: go to top, delete lines.
+        await self.send("\x13")  # ^S: top of file
+        for _ in range(clear_lines):
+            await self.send(CTRL_Y)
+        await self.settle(0.5)
+        body_bytes, lost2 = to_big5(body.rstrip("\n"))
+        for line in body_bytes.split(b"\n"):
+            await self.send(line + b"\r")
+            await asyncio.sleep(0.03)
+        await self.settle(0.6)
+        await self.send("\x13")
+        preview = await self.settle(0.6)
+        await self.send(CTRL_X)
+        await self.wait_for("檔案處理", limit=10)
+        if dry_run:
+            await self.send(b"a\r")
+            await self.settle(0.8)
+            return preview + ("\n\n無法以 Big5 表示、已替換：" + "、".join(lost + lost2) if lost + lost2 else "")
+        await self.send(b"s\r")
+        for _ in range(6):
+            hit = await self.wait_for("簽名檔", "請按任意鍵繼續", "文章列表", "《", limit=15)
+            if hit == "簽名檔":
+                await self.send(b"0\r")
+            elif hit == "請按任意鍵繼續":
+                await self.send(b"\r")
+            else:
+                return "已送出"
+            await asyncio.sleep(0.5)
+        return "已送出（未確認回到文章列表）"
+
+    async def logout(self) -> None:
+        for _ in range(8):
+            await self.send("\x1b[D")  # left arrow backs out a level
+            await asyncio.sleep(0.4)
+            if "主功能表" in self.screen.text():
+                break
+        await self.send(b"g\r")
+        try:
+            await self.wait_for("離開", "確定", limit=5)
+            await self.send(b"y\r")
+            await self.settle(0.8)
+        except PttError:
+            pass
