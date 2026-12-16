@@ -30,7 +30,7 @@ pttpost read https://www.ptt.cc/bbs/iOS/M.1796719217.A.ECB.html
 ```bash
 pttpost probe                         # 測試連線，印出 PTT 登入畫面
 
-export PTT_ID=你的帳號                 # 密碼可設 PTT_PASSWORD，或執行時輸入（不會顯示）
+# 帳號、密碼會在執行時詢問（密碼不會顯示）；也可以先設 PTT_ID、PTT_PASSWORD
 pttpost post --board iOS --category 6 \
   --title "標題（不含 [分類] 前綴）" --file body.txt --dry-run   # 試發：打完內文就放棄，印出編輯器畫面
 pttpost post --board iOS --category 6 \

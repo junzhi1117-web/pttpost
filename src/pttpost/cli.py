@@ -28,6 +28,8 @@ async def _probe(args) -> None:
 
 
 async def _post(args) -> None:
+    if not args.user:
+        args.user = input("PTT 帳號：").strip()
     if not (args.user.isascii() and args.user.isalnum()):
         raise PttError(f"帳號「{args.user}」不是 PTT 帳號格式（只能是英文字母與數字）")
     with open(args.file, encoding="utf-8") as f:
@@ -96,8 +98,8 @@ def main() -> None:
     pr.add_argument("-v", "--verbose", action="store_true")
 
     po = sub.add_parser("post", help="發一篇文章")
-    po.add_argument("--user", default=os.environ.get("PTT_ID"), required=os.environ.get("PTT_ID") is None,
-                    help="PTT 帳號（或設 PTT_ID）；密碼從 PTT_PASSWORD 讀或執行時輸入")
+    po.add_argument("--user", default=os.environ.get("PTT_ID"),
+                    help="PTT 帳號（或設 PTT_ID；都沒給就執行時詢問）；密碼從 PTT_PASSWORD 讀或執行時輸入")
     po.add_argument("--board", required=True, help="看板英文名稱，例如 iOS")
     po.add_argument("--category", default="", help="發文時的分類編號，例如 iOS 板的 iAPP 是 6；沒有分類就留空")
     po.add_argument("--title", required=True, help="標題（不含分類前綴）")
