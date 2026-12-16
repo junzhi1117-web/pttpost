@@ -122,9 +122,13 @@ class Ptt:
         for _ in range(15):
             hit = await self.wait_for(
                 "請輸入您的密碼", "密碼不對", "主功能表", "請按任意鍵繼續", "重複登入",
-                "錯誤嘗試", "尚未完成", "系統過載", "請勿頻繁登入", limit=30,
+                "錯誤嘗試", "尚未完成", "系統過載", "請勿頻繁登入", "瀏覽 第", limit=30,
             )
             self.log("登入畫面：", hit)
+            if hit == "瀏覽 第":  # a notice/article shown after login; leave the reader
+                await self.send(b"q")
+                await asyncio.sleep(0.6)
+                continue
             if hit == "請輸入您的密碼":
                 if password is None:
                     raise PttError("這個帳號需要密碼")
