@@ -41,7 +41,30 @@ def to_big5(text: str) -> tuple[bytes, list[str]]:
     return bytes(out), lost
 
 
-_AID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
+# PTT keeps at most this many Big5 bytes of a title, category prefix included
+# (observed 2026-12-16: "[iAPP] " + 37 bytes kept, the rest silently cut).
+TITLE_MAX_BYTES = 44
+DELETE_CONFIRM = ("Y/N", "確定刪除", "確定要刪除")
+
+
+def title_prefix(lines: list[str]) -> bytes:
+    """The category prefix PTT pre-fills on the 標題： prompt, e.g. b'[iAPP] '."""
+    for line in reversed(lines):
+        if "標題：" in line:
+            pre = line.split("標題：", 1)[1].strip()
+            return pre.encode("cp950", "replace") + b" " if pre else b""
+    return b""
+
+
+def check_title(title: bytes, prefix: bytes = b"") -> None:
+    total = len(prefix) + len(title)
+    if total > TITLE_MAX_BYTES:
+        raise PttError(
+            f"標題太長：連分類前綴共 {total} bytes，PTT 只留 {TITLE_MAX_BYTES} bytes"
+            f"（約 {(TITLE_MAX_BYTES - len(prefix)) // 2} 個中文字），會被截斷。請縮短後再發。")
+
+
+_AID_CHARS ="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
 
 
 def aid_from_url(url: str) -> str:
@@ -208,6 +231,8 @@ class Ptt:
             await self.send(f"{category}\r")
             await self.wait_for("標題")
         title_bytes, lost = to_big5(title)
+        prefix = title_prefix(self.screen.lines())
+        check_title(title_bytes, prefix)
         await self.send(title_bytes + b"\r")
         await self.wait_for("編輯文章", limit=15)
         # The editor opens at line 1 with the board's template; ^Y deletes a line.
@@ -257,7 +282,8 @@ class Ptt:
         if not cursor or expect not in cursor[0]:
             raise PttError(f"游標所在的文章不是要刪的那篇，停手不刪。\n{self.screen.text()}")
         await self.send(b"d")
-        await self.wait_for("刪除", limit=10)
+        # Wait for the real confirm prompt; the list footer always shows "(d)刪除".
+        await self.wait_for(*DELETE_CONFIRM, limit=10)
         await self.send(b"y\r")
         await self.settle(1.0)
         if "請按任意鍵繼續" in self.screen.text():
