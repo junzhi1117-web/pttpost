@@ -14,6 +14,7 @@ ORIGIN = "https://term.ptt.cc"
 CTRL_P = "\x10"
 CTRL_X = "\x18"
 CTRL_Y = "\x19"
+PAGE_UP = "\x1b[5~"
 
 
 class PttError(Exception):
@@ -37,6 +38,25 @@ def to_big5(text: str) -> tuple[bytes, list[str]]:
             out += b"?"
             lost.append(f"{ch}→?")
     return bytes(out), lost
+
+
+def wrap_big5(body: bytes, width: int) -> list[bytes]:
+    """Split Big5 lines wider than `width` columns (1 byte = 1 column) without
+    cutting a double-byte character. Lines containing a URL are left whole."""
+    out = []
+    for line in body.split(b"\n"):
+        if width <= 0 or len(line) <= width or b"http" in line:
+            out.append(line)
+            continue
+        i, start = 0, 0
+        while i < len(line):
+            step = 2 if line[i] >= 0x81 and i + 1 < len(line) else 1
+            if i + step - start > width:
+                out.append(line[start:i])
+                start = i
+            i += step
+        out.append(line[start:])
+    return out
 
 
 def _strip_telnet(data: bytes) -> bytes:
@@ -165,7 +185,8 @@ class Ptt:
             await asyncio.sleep(0.5)
         raise PttError(f"進不了 {board} 板的文章列表")
 
-    async def post(self, category: str, title: str, body: str, dry_run: bool, clear_lines: int = 80) -> str:
+    async def post(self, category: str, title: str, body: str, dry_run: bool,
+                   clear_lines: int = 80, wrap: int = 78) -> str:
         await self.send(CTRL_P)
         hit = await self.wait_for("種類", "標題", "無法發文", "沒有發文權限", "未通過", limit=15)
         if hit not in ("種類", "標題"):
@@ -176,22 +197,28 @@ class Ptt:
         title_bytes, lost = to_big5(title)
         await self.send(title_bytes + b"\r")
         await self.wait_for("編輯文章", limit=15)
-        # Remove the board's preloaded template: go to top, delete lines.
-        await self.send("\x13")  # ^S: top of file
+        # The editor opens at line 1 with the board's template; ^Y deletes a line.
+        # (^S is search in PTT's editor, so never use it to "go to top".)
         for _ in range(clear_lines):
             await self.send(CTRL_Y)
         await self.settle(0.5)
         body_bytes, lost2 = to_big5(body.rstrip("\n"))
-        for line in body_bytes.split(b"\n"):
+        for line in wrap_big5(body_bytes, wrap):
             await self.send(line + b"\r")
             await asyncio.sleep(0.03)
         await self.settle(0.6)
-        await self.send("\x13")
+        for _ in range(15):
+            await self.send(PAGE_UP)
         preview = await self.settle(0.6)
         await self.send(CTRL_X)
         await self.wait_for("檔案處理", limit=10)
         if dry_run:
             await self.send(b"a\r")
+            try:
+                await self.wait_for("請按任意鍵繼續", limit=5)
+                await self.send(b"\r")
+            except PttError:
+                pass
             await self.settle(0.8)
             return preview + ("\n\n無法以 Big5 表示、已替換：" + "、".join(lost + lost2) if lost + lost2 else "")
         await self.send(b"s\r")

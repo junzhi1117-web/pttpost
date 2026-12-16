@@ -23,3 +23,13 @@ def test_to_big5_fallback():
     raw, lost = to_big5("Bíblia 聖經")
     assert raw.decode("cp950") == "Biblia 聖經"
     assert lost == ["í→i"]
+
+
+def test_wrap_big5_keeps_characters_whole():
+    from pttpost.client import wrap_big5
+    raw = ("中" * 50).encode("cp950")
+    lines = wrap_big5(raw, 79)
+    assert [len(x) for x in lines] == [78, 22]
+    assert b"".join(lines).decode("cp950") == "中" * 50
+    url = b"see https://example.com/" + b"a" * 100
+    assert wrap_big5(url, 78) == [url]
