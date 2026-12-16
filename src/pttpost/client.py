@@ -47,6 +47,10 @@ TITLE_MAX_BYTES = 44
 DELETE_CONFIRM = ("Y/N", "確定刪除", "確定要刪除")
 
 
+# Screens PTT may land on right after login (main menu, board lists, or a board).
+LOGGED_IN = ("主功能表", "【分類看板】", "【看板列表】", "【我的最愛】", "文章列表")
+
+
 def title_prefix(lines: list[str]) -> bytes:
     """The category prefix PTT pre-fills on the 標題： prompt, e.g. b'[iAPP] '."""
     for line in reversed(lines):
@@ -177,8 +181,8 @@ class Ptt:
         await self.send(user.encode("ascii") + b"\r")
         for _ in range(15):
             hit = await self.wait_for(
-                "請輸入您的密碼", "密碼不對", "主功能表", "請按任意鍵繼續", "重複登入",
-                "錯誤嘗試", "尚未完成", "系統過載", "請勿頻繁登入", "登入太頻繁", "瀏覽 第", "【分類看板】", limit=30,
+                "請輸入您的密碼", "密碼不對", "請按任意鍵繼續", "重複登入",
+                "錯誤嘗試", "尚未完成", "系統過載", "請勿頻繁登入", "登入太頻繁", "瀏覽 第", *LOGGED_IN, limit=30,
             )
             self.log("登入畫面：", hit)
             if hit == "瀏覽 第":  # a notice/article shown after login; leave the reader
@@ -199,7 +203,7 @@ class Ptt:
                 await self.send(b"q\r")
             elif hit == "請按任意鍵繼續":
                 await self.send(b"\r")
-            elif hit in ("主功能表", "【分類看板】"):  # some accounts start in the board list
+            elif hit in LOGGED_IN:
                 return
             await asyncio.sleep(0.3)
         raise PttError("登入流程沒有走到主功能表")
@@ -258,7 +262,8 @@ class Ptt:
             except PttError:
                 pass
             await self.settle(0.8)
-            return preview + ("\n\n無法以 Big5 表示、已替換：" + "、".join(lost + lost2) if lost + lost2 else "")
+            full_title = (prefix + title_bytes).decode("cp950", "replace")
+            return f"標題：{full_title}\n\n" + preview + ("\n\n無法以 Big5 表示、已替換：" + "、".join(lost + lost2) if lost + lost2 else "")
         await self.send(b"s\r")
         for _ in range(6):
             hit = await self.wait_for("簽名檔", "請按任意鍵繼續", "文章列表", "《", limit=15)
