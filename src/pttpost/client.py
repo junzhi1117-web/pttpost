@@ -122,7 +122,7 @@ class Ptt:
         for _ in range(15):
             hit = await self.wait_for(
                 "請輸入您的密碼", "密碼不對", "主功能表", "請按任意鍵繼續", "重複登入",
-                "錯誤嘗試", "尚未完成", "系統過載", "請勿頻繁登入", "瀏覽 第", limit=30,
+                "錯誤嘗試", "尚未完成", "系統過載", "請勿頻繁登入", "瀏覽 第", "【分類看板】", limit=30,
             )
             self.log("登入畫面：", hit)
             if hit == "瀏覽 第":  # a notice/article shown after login; leave the reader
@@ -143,7 +143,7 @@ class Ptt:
                 await self.send(b"q\r")
             elif hit == "請按任意鍵繼續":
                 await self.send(b"\r")
-            elif hit == "主功能表":
+            elif hit in ("主功能表", "【分類看板】"):  # some accounts start in the board list
                 return
             await asyncio.sleep(0.3)
         raise PttError("登入流程沒有走到主功能表")
@@ -210,7 +210,7 @@ class Ptt:
         for _ in range(8):
             await self.send("\x1b[D")  # left arrow backs out a level
             await asyncio.sleep(0.4)
-            if "主功能表" in self.screen.text():
+            if "主功能表" in self.screen.text() or "【分類看板】" in self.screen.text():
                 break
         await self.send(b"g\r")
         try:

@@ -5,7 +5,7 @@
 - **讀**：列出看板文章、看板內搜尋、讀文章與推文。走 PTT 官方網頁版 www.ptt.cc，不用登入，可輸出 JSON。
 - **發文**：走 PTT 官方 WebSocket（term.ptt.cc 用的同一個入口）登入發文，先試發看畫面、確認後再正式送出。
 
-只依賴 [websockets](https://github.com/python-websockets/websockets)（BSD-3-Clause），其餘全是 Python 標準函式庫。MIT 授權。
+只依賴 [websockets](https://github.com/python-websockets/websockets)（BSD-3-Clause）與 [keyring](https://github.com/jaraco/keyring)（MIT），其餘全是 Python 標準函式庫。MIT 授權。
 
 ## 安裝
 
@@ -30,7 +30,10 @@ pttpost read https://www.ptt.cc/bbs/iOS/M.1796719217.A.ECB.html
 ```bash
 pttpost probe                         # 測試連線，印出 PTT 登入畫面
 
-# 帳號、密碼會在執行時詢問（密碼不會顯示）；也可以先設 PTT_ID、PTT_PASSWORD
+pttpost login                         # 登入一次，密碼存進系統鑰匙圈（macOS Keychain 等），之後不用再輸入
+pttpost logout                        # 清除儲存的帳號密碼
+
+# 沒有 login 過，帳號、密碼會在執行時詢問（密碼不會顯示）；也可以設 PTT_ID、PTT_PASSWORD
 pttpost post --board iOS --category 6 \
   --title "標題（不含 [分類] 前綴）" --file body.txt --dry-run   # 試發：打完內文就放棄，印出編輯器畫面
 pttpost post --board iOS --category 6 \

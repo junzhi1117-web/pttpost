@@ -5,7 +5,10 @@ description = "Post articles to PTT (批踢踢) boards from the command line"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["websockets>=13"]
+dependencies = [
+    "keyring>=25.7.0",
+    "websockets>=13",
+]
 
 [project.scripts]
 pttpost = "pttpost.cli:main"

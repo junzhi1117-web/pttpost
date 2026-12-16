@@ -7,13 +7,65 @@ import json
 import os
 import sys
 
+import keyring
+import keyring.errors
+
 from . import web
 from .client import Ptt, PttError
 
 
+KEYRING_SERVICE = "pttpost"
+CONFIG = os.path.join(os.path.expanduser("~"), ".config", "pttpost", "config.json")
+
+
+def _saved_user() -> str | None:
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            return json.load(f).get("user")
+    except (OSError, ValueError):
+        return None
+
+
+def _resolve_user(args) -> None:
+    if not args.user:
+        args.user = _saved_user() or input("PTT 帳號：").strip()
+    if not (args.user.isascii() and args.user.isalnum()):
+        raise PttError(f"帳號「{args.user}」不是 PTT 帳號格式（只能是英文字母與數字）")
+
+
 def _password(args) -> str:
-    pw = os.environ.get("PTT_PASSWORD")
+    pw = os.environ.get("PTT_PASSWORD") or keyring.get_password(KEYRING_SERVICE, args.user)
     return pw if pw else getpass.getpass(f"{args.user} 的 PTT 密碼：")
+
+
+async def _login(args) -> None:
+    """Check the password once, then keep it in the system keychain."""
+    _resolve_user(args)
+    password = getpass.getpass(f"{args.user} 的 PTT 密碼：")
+    ptt = Ptt(log=print if args.verbose else None)
+    await ptt.connect()
+    try:
+        await ptt.login(args.user, password, kick_others=args.kick_others)
+        await ptt.logout()
+    finally:
+        await ptt.close()
+    keyring.set_password(KEYRING_SERVICE, args.user, password)
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(CONFIG, "w", encoding="utf-8") as f:
+        json.dump({"user": args.user}, f)
+    print(f"已登入並把 {args.user} 的密碼存進系統鑰匙圈；之後發文不用再輸入。清除用 pttpost logout")
+
+
+def _logout(args) -> None:
+    user = args.user or _saved_user()
+    if user:
+        try:
+            keyring.delete_password(KEYRING_SERVICE, user)
+        except keyring.errors.PasswordDeleteError:
+            pass
+    if os.path.exists(CONFIG):
+        os.remove(CONFIG)
+    print("已清除儲存的帳號與密碼")
 
 
 async def _probe(args) -> None:
@@ -28,10 +80,7 @@ async def _probe(args) -> None:
 
 
 async def _post(args) -> None:
-    if not args.user:
-        args.user = input("PTT 帳號：").strip()
-    if not (args.user.isascii() and args.user.isalnum()):
-        raise PttError(f"帳號「{args.user}」不是 PTT 帳號格式（只能是英文字母與數字）")
+    _resolve_user(args)
     with open(args.file, encoding="utf-8") as f:
         body = f.read()
     password = _password(args)
@@ -94,6 +143,14 @@ def main() -> None:
     rd.add_argument("url", help="文章網址，例如 https://www.ptt.cc/bbs/iOS/M.xxx.html")
     rd.add_argument("--json", action="store_true")
 
+    lg = sub.add_parser("login", help="登入一次確認密碼，存進系統鑰匙圈，之後不用再輸入")
+    lg.add_argument("--user", default=os.environ.get("PTT_ID"))
+    lg.add_argument("--kick-others", action="store_true")
+    lg.add_argument("-v", "--verbose", action="store_true")
+
+    lo = sub.add_parser("logout", help="清除儲存的帳號與密碼")
+    lo.add_argument("--user", default=None)
+
     pr = sub.add_parser("probe", help="連上 PTT 印出登入畫面（不需帳號，測試連線用）")
     pr.add_argument("-v", "--verbose", action="store_true")
 
@@ -113,7 +170,11 @@ def main() -> None:
         _web(args)
         return
     try:
-        asyncio.run(_probe(args) if args.cmd == "probe" else _post(args))
+        if args.cmd == "logout":
+            _logout(args)
+            return
+        flows = {"probe": _probe, "login": _login, "post": _post}
+        asyncio.run(flows[args.cmd](args))
     except PttError as e:
         print(f"錯誤：{e}", file=sys.stderr)
         sys.exit(1)
