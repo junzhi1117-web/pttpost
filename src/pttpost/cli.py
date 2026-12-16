@@ -28,6 +28,8 @@ async def _probe(args) -> None:
 
 
 async def _post(args) -> None:
+    if not (args.user.isascii() and args.user.isalnum()):
+        raise PttError(f"帳號「{args.user}」不是 PTT 帳號格式（只能是英文字母與數字）")
     with open(args.file, encoding="utf-8") as f:
         body = f.read()
     password = _password(args)
